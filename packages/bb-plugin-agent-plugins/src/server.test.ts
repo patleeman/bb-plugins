@@ -28,6 +28,23 @@ describe("Agent Plugins OAuth route", () => {
   });
 });
 
+describe("Agent Plugins CLI call", () => {
+  it("distinguishes malformed JSON from a gateway failure", async () => {
+    const host = createFakePluginHost({ pluginId: "agent-plugins" });
+    hosts.push(host);
+    await plugin(host.bb);
+
+    expect(await host.harness.runCli(["call", "missing-tool", "{"])).toMatchObject({
+      exitCode: 2,
+      stderr: "Invalid JSON args\n",
+    });
+    expect(await host.harness.runCli(["call", "missing-tool", "{}"])).toMatchObject({
+      exitCode: 1,
+      stderr: "Tool not found: missing-tool\n",
+    });
+  });
+});
+
 describe("Agent Plugins update flow", () => {
   it("keeps the installed identity, data path, and disabled skill state across an update", async () => {
     const dataDir = await fsp.mkdtemp(path.join(os.tmpdir(), "agent-plugins-data-"));
