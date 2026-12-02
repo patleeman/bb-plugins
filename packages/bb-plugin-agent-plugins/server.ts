@@ -2,6 +2,7 @@
 import * as fsp from "node:fs/promises";
 import * as path from "node:path";
 import * as crypto from "node:crypto";
+import { stripVTControlCharacters } from "node:util";
 import * as yaml from "js-yaml";
 import { defineRpcContract, type BbPluginApi } from "@get-bb/plugin-sdk";
 import { z } from "zod";
@@ -1420,11 +1421,19 @@ export default async function plugin(bb: BbPluginApi) {
       if (cmd === "call") {
         const opaqueId = rest[0]; const rawArgs = rest[1];
         if (!opaqueId || opaqueId === "--json" || !rawArgs) return { exitCode: 2, stderr: "Usage: bb agent-plugins call <opaqueId> <json> [--json]\n" };
+        let args: Record<string, unknown>;
         try {
-          const args = JSON.parse(rawArgs) as Record<string, unknown>;
+          args = JSON.parse(rawArgs) as Record<string, unknown>;
+        } catch {
+          return { exitCode: 2, stderr: "Invalid JSON args\n" };
+        }
+        try {
           const result = await gateway.call(opaqueId, args);
           return { exitCode: result.isError ? 1 : 0, stdout: JSON.stringify(result, null, 2) + "\n" };
-        } catch (e) { return { exitCode: 2, stderr: `Invalid JSON args: ${errorText(e)}\n` }; }
+        } catch (error) {
+          const message = stripVTControlCharacters(errorText(error)).replace(/[\r\n]+/g, " ");
+          return { exitCode: 1, stderr: message + "\n" };
+        }
       }
       if (cmd === "prompts") {
         const prompts = await gateway.listPrompts();
