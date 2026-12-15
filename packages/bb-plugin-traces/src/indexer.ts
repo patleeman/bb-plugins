@@ -518,6 +518,12 @@ export function defaultSessionRoots(home = homedir()): RootSpec[] {
   ];
 }
 
+function sessionFileFormat(path: string): TraceFormat | undefined {
+  const lower = path.toLowerCase();
+  if (lower.endsWith(".jsonl")) return "jsonl";
+  if (lower.endsWith(".jsonl.zst") || lower.endsWith(".jsonl.zstd")) return "zstd";
+}
+
 async function walkFiles(root: string, signal?: AbortSignal): Promise<DiscoveryResult> {
   const output: string[] = [];
   let accessible = true;
@@ -570,8 +576,7 @@ async function walkFiles(root: string, signal?: AbortSignal): Promise<DiscoveryR
         continue;
       }
       if (!entry.isFile()) continue;
-      const lower = entry.name.toLowerCase();
-      if (lower.endsWith(".jsonl") || lower.endsWith(".jsonl.zst") || lower.endsWith(".jsonl.zstd")) output.push(path);
+      if (sessionFileFormat(entry.name)) output.push(path);
     }
   }
   try {
@@ -1148,13 +1153,16 @@ export class TraceIndexer {
     const sessionId = String(existingFile?.session_id ?? sessionIdForPath(root.source as TraceSourceId, filePath));
     const existingSessionRow = this.db.prepare("SELECT * FROM trace_sessions WHERE id = ?").get(sessionId) as DbRow | undefined;
     const current = existingSessionRow ? rowToSession(existingSessionRow) : emptySession(sessionId, root.source as TraceSourceId, filePath, fileStat.size);
-    const format = root.format ?? "jsonl";
+    const format = sessionFileFormat(filePath) ?? root.format ?? "jsonl";
     const mtimeKey = Math.round(fileStat.mtimeMs);
     const existingMtime = numberValue(existingFile?.mtime_ms);
     const existingSize = numberValue(existingFile?.size_bytes) ?? 0;
     const existingIndexedBytes = numberValue(existingFile?.indexed_bytes) ?? 0;
     const existingParserVersion = numberValue(existingFile?.parser_version);
-    const parserChanged = Boolean(existingFile) && existingParserVersion !== null && !COMPATIBLE_PARSER_VERSIONS.has(existingParserVersion);
+    const parserChanged = existingFile !== undefined && (
+      existingFile.format !== format ||
+      (existingParserVersion !== null && !COMPATIBLE_PARSER_VERSIONS.has(existingParserVersion))
+    );
     const sameSize = existingSize === fileStat.size;
     const mtimeChanged = existingMtime === null || Math.round(existingMtime) !== mtimeKey;
     const existingComplete = Boolean(existingFile) && !parserChanged && existingIndexedBytes >= existingSize;

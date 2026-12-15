@@ -1,9 +1,10 @@
 import Database from "better-sqlite3";
+import { execFileSync } from "node:child_process";
 import { appendFile, mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { compactStorage, ensureSchema, TraceIndexer, type RootSpec } from "./indexer";
+import { compactStorage, defaultSessionRoots, ensureSchema, TraceIndexer, type RootSpec } from "./indexer";
 
 const databases: Database.Database[] = [];
 const temporaryDirectories: string[] = [];
@@ -172,6 +173,38 @@ describe("TraceIndexer", () => {
 
     await indexer.scan([]);
     expect(indexer.roots()).toEqual([]);
+  });
+
+  it.each(["codex-sessions", "codex-archive"])("indexes mixed JSONL formats in %s and repairs stale formats", async (id) => {
+    const home = await mkdtemp(join(tmpdir(), "bb-traces-"));
+    temporaryDirectories.push(home);
+    const root = defaultSessionRoots(home).find((entry) => entry.id === id)!;
+    await mkdir(root.path, { recursive: true });
+    const line = JSON.stringify({ type: "event_msg", payload: { type: "user_message", message: "hello" } });
+    const compressed = execFileSync("zstd", ["-q", "-c"], { input: line + "\n" });
+    const path = join(root.path, "test.jsonl");
+    await writeFile(path, line + "\n");
+    await writeFile(path + ".zst", compressed);
+    await writeFile(path + ".zstd", compressed);
+
+    const database = new Database(":memory:");
+    databases.push(database);
+    const indexer = new TraceIndexer(database, ensureSchema(database));
+    await indexer.scan([root]);
+    const sessions = indexer.listSessions({ limit: 10, offset: 0 }).sessions;
+    expect(sessions).toHaveLength(3);
+    for (const session of sessions) {
+      expect(session.eventCount).toBe(1);
+      const { events } = indexer.getSession(session.id, 1, 0);
+      expect((await indexer.rawEvent(events[0]!.id)).raw).toBe(line);
+    }
+
+    // Older indexes marked compressed files as plain JSONL even when fully scanned.
+    database.prepare("UPDATE trace_files SET format = 'jsonl', parse_error = 'invalid JSON' WHERE path = ?").run(path + ".zst");
+    expect((await indexer.scan([root])).changed).toBe(true);
+    expect(database.prepare("SELECT format, parse_error FROM trace_files WHERE path = ?").get(path + ".zst"))
+      .toEqual({ format: "zstd", parse_error: null });
+    expect((await indexer.scan([root])).changed).toBe(false);
   });
 
   it("keeps indexed payloads compact while reloading the full source line", async () => {
