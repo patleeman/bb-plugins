@@ -16,6 +16,7 @@ import { parseSource, fetchSource, probeSource } from "./src/source.js";
 import { materializeSkill, unmaterializeSkill } from "./src/skills-impl.js";
 import { ensureDir, hashDirectory, rimraf, atomicRename, LIMITS } from "./src/safe-fs.js";
 import { CONFIRM_CHANNEL, GrantGate, USER_ONLY_MESSAGE, isPluginCaller, type GrantAction } from "./src/approvals.js";
+import { formatMcpServerRowsHuman, formatMcpServerRowsJson, listMcpServerRows } from "./src/cli-servers.js";
 import type { ApprovalRequestRecord, CatalogPrompt, CatalogResource, CatalogResourceTemplate, CatalogTool, McpServerRecord, PluginRecord, PluginSkillRecord } from "./src/types.js";
 
 const jsonRecordSchema = z.record(z.string(), z.unknown());
@@ -1306,6 +1307,7 @@ export default async function plugin(bb: BbPluginApi) {
       { name: "prompts", summary: "List MCP prompts via bridge", usage: "bb agent-plugins prompts [--json]" },
       { name: "resources", summary: "List MCP resources via bridge", usage: "bb agent-plugins resources [--json]" },
       { name: "skills", summary: "List materialized skills", usage: "bb agent-plugins skills [--json]" },
+      { name: "servers", summary: "List MCP servers from installed Agent Plugins", usage: "bb agent-plugins servers [--active] [--json]" },
       { name: "request-approval", summary: "Ask the user to approve an MCP server; only they can approve it, in BB → Agent Plugins", usage: "bb agent-plugins request-approval <id> <serverId> [--reason <text>] [--json]" },
       { name: "approve", summary: "Same as request-approval: the CLI cannot approve a server", usage: "bb agent-plugins approve <id> <serverId> [--reason <text>] [--json]" },
       { name: "requests", summary: "List approval requests waiting for the user", usage: "bb agent-plugins requests [--json]" },
@@ -1438,6 +1440,14 @@ export default async function plugin(bb: BbPluginApi) {
       if (cmd === "skills") {
         return { exitCode: 0, stdout: (asJson ? JSON.stringify(snap.skills, null, 2) : snap.skills.map(s => `${s.skillName} [${s.status}] ${s.pluginId}`).join("\n")) + "\n" };
       }
+      if (cmd === "servers") {
+        const activeOnly = rest.includes("--active");
+        const rows = listMcpServerRows(snap, { activeOnly });
+        return {
+          exitCode: 0,
+          stdout: asJson ? formatMcpServerRowsJson(rows) : formatMcpServerRowsHuman(rows, activeOnly),
+        };
+      }
       if (cmd === "approve" || cmd === "request-approval") {
         // The CLI is reachable from any agent's shell, so it can only ask.
         const reasonIdx = rest.indexOf("--reason");
@@ -1480,7 +1490,7 @@ export default async function plugin(bb: BbPluginApi) {
           return { exitCode: 0, stdout: asJson ? JSON.stringify({ url, status }, null, 2) + "\n" : `${status}${url ? ` — authorize at ${url}` : ""}\n` };
         } catch (e) { return { exitCode: 1, stderr: `${errorText(e)}\n` }; }
       }
-      return { exitCode: 2, stderr: "Usage: bb agent-plugins <list|show|install|outdated|update|remove|tools|describe|call|prompts|resources|skills|request-approval|requests|auth> …\n" };
+      return { exitCode: 2, stderr: "Usage: bb agent-plugins <list|show|install|outdated|update|remove|tools|describe|call|prompts|resources|skills|servers|request-approval|requests|auth> …\n" };
     },
   });
 
